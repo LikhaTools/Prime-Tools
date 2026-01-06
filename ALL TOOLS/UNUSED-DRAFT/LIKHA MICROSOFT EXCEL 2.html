@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Likha Microsoft Excel</title>
+<style>
+  body { font-family: "Segoe UI", Tahoma, sans-serif; padding: 10px; background: #f3f6fb; }
+  h2 { margin: 0 0 10px; }
+  .toolbar { display:flex; gap:10px; margin-bottom:10px; padding:8px; background:#e7ebf0; border:1px solid #ccc; border-radius:5px; }
+  .toolbar button { background:#0078d7; color:white; border:none; padding:6px 12px; border-radius:3px; cursor:pointer; font-size:14px; }
+  .toolbar button:hover { background:#005fa3; }
+  input[type=file] { font-size:14px; }
+  table { border-collapse:collapse; width:100%; background:white; box-shadow:0 1px 3px rgba(0,0,0,0.1); }
+  th, td { border:1px solid #d0d7de; padding:5px; text-align:left; min-width:80px; font-size:13px; }
+  th { background:#f3f6fb; font-weight:bold; position:sticky; top:0; z-index:1; }
+  tr:nth-child(even) td { background:#fafafa; }
+  td[contenteditable="true"]:focus { outline:2px solid #00b050; outline-offset:-2px; background:#ffffff; }
+  td:hover { background:#f0faff; }
+  .copy-menu { position:absolute; display:none; background:white; border:1px solid #ccc; box-shadow:0 2px 5px rgba(0,0,0,0.15); z-index:10; }
+  .copy-menu button { display:block; width:100%; background:none; border:none; padding:5px 10px; text-align:left; cursor:pointer; font-size:13px; }
+  .copy-menu button:hover { background:#e7ebf0; }
+  .copy-btn { margin-left:5px; padding:2px 5px; font-size:11px; cursor:pointer; background:#e7ebf0; border:1px solid #ccc; border-radius:3px; }
+  .copy-btn:hover { background:#d0d7de; }
+</style>
+</head>
+<body>
+
+<h2>Likha Microsoft Excel 2.0</h2>
+
+<div class="toolbar">
+  <input type="file" id="fileInput" accept=".csv,.xlsx" />
+  <button onclick="downloadCSV()">💾 Save as CSV</button>
+  <button onclick="downloadXLSX()">💾 Save as XLSX</button>
+</div>
+
+<div id="tableContainer"></div>
+
+<!-- Copy menu -->
+<div id="copyMenu" class="copy-menu">
+  <button onclick="copyColumnMode('down')">📋 Copy Column (Down)</button>
+  <button onclick="copyColumnMode('single')">📋 Copy as Single Cell</button>
+  <button onclick="copyColumnMode('row')">📋 Copy as Single Row</button>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
+<script>
+  const fileInput = document.getElementById("fileInput");
+  const container = document.getElementById("tableContainer");
+  const copyMenu = document.getElementById("copyMenu");
+  let currentData = [];
+  let currentCopyCol = null;
+
+  fileInput.addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    let json;
+    if (file.name.endsWith(".csv")) {
+      const text = await file.text();
+      const wb = XLSX.read(text, { type: "string" });
+      const sheet = wb.Sheets[wb.SheetNames[0]];
+      json = XLSX.utils.sheet_to_json(sheet || {}, { header: 1 });
+    } else {
+      const data = await file.arrayBuffer();
+      const workbook = XLSX.read(data, { type: "array" });
+      const sheetName = workbook.SheetNames[0];
+      const sheet = workbook.Sheets[sheetName];
+      json = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true });
+    }
+
+    currentData = json.map(row => row.map(cell => cell !== undefined ? normalizeText(cell) : ""));
+    renderTable(currentData);
+  });
+
+  function normalizeText(value) {
+    // Detect Excel serial date range (approx 1900-2100)
+    if (typeof value === "number" && value > 20000 && value < 60000) {
+      return formatExcelDate(value);
+    }
+    if (typeof value === "string" && !isNaN(value.trim())) {
+      const num = parseFloat(value);
+      if (num > 20000 && num < 60000) return formatExcelDate(num);
+    }
+    try { return value.toString().normalize("NFC"); }
+    catch (e) { return value; }
+  }
+
+  function formatExcelDate(serial) {
+    // Excel serial date = days since 1899-12-30
+    const utcMillis = (serial - 25569) * 86400 * 1000;
+    const date = new Date(utcMillis);
+
+    const mm = String(date.getMonth() + 1).padStart(2, "0");
+    const dd = String(date.getDate()).padStart(2, "0");
+    const yyyy = date.getFullYear();
+    const hh = String(date.getHours()).padStart(2, "0");
+    const min = String(date.getMinutes()).padStart(2, "0");
+    const ss = String(date.getSeconds()).padStart(2, "0");
+
+    // Hide time if exactly midnight
+    if (hh === "00" && min === "00" && ss === "00") {
+      return `${mm}/${dd}/${yyyy}`;
+    }
+    return `${mm}/${dd}/${yyyy} ${hh}:${min}:${ss}`;
+  }
+
+  function renderTable(data) {
+    container.innerHTML = "";
+    if (!data || data.length === 0) return;
+
+    const table = document.createElement("table");
+    const thead = document.createElement("thead");
+    const tbody = document.createElement("tbody");
+
+    const headerRow = document.createElement("tr");
+    const countRow = document.createElement("tr");
+
+    data[0].forEach((col, i) => {
+      const th = document.createElement("th");
+      th.textContent = col;
+      const btn = document.createElement("button");
+      btn.textContent = "Copy";
+      btn.className = "copy-btn";
+      btn.addEventListener("click", (event) => {
+        event.stopPropagation();
+        currentCopyCol = i;
+        openCopyMenu(event);
+      });
+      th.appendChild(btn);
+      headerRow.appendChild(th);
+
+      const countTd = document.createElement("td");
+      const colValues = data.slice(1).map(row => row[i] ?? "").filter(val => val.toString().trim() !== "");
+      countTd.textContent = colValues.length;
+      countRow.appendChild(countTd);
+    });
+
+    thead.appendChild(headerRow);
+    thead.appendChild(countRow);
+
+    for (let r = 1; r < data.length; r++) {
+      const tr = document.createElement("tr");
+      data[r].forEach((cell, c) => {
+        const td = document.createElement("td");
+        td.contentEditable = "true";
+        td.textContent = cell ?? "";
+        td.addEventListener("input", () => currentData[r][c] = td.textContent);
+        tr.appendChild(td);
+      });
+      tbody.appendChild(tr);
+    }
+
+    table.appendChild(thead);
+    table.appendChild(tbody);
+    container.appendChild(table);
+  }
+
+  function openCopyMenu(event) {
+    copyMenu.style.display = "block";
+    const x = Math.min(event.pageX, window.innerWidth - 150);
+    const y = Math.min(event.pageY, window.innerHeight - 100);
+    copyMenu.style.left = x + "px";
+    copyMenu.style.top = y + "px";
+    document.addEventListener("click", closeCopyMenu);
+  }
+
+  function closeCopyMenu() {
+    copyMenu.style.display = "none";
+    document.removeEventListener("click", closeCopyMenu);
+  }
+
+  function copyColumnMode(mode) {
+    if (currentCopyCol === null) { alert("No column selected."); closeCopyMenu(); return; }
+
+    const raw = currentData.slice(1).map(row => row[currentCopyCol] ?? "");
+    const sanitized = raw.map(v => v.toString().replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim());
+
+    while (sanitized.length && sanitized[sanitized.length - 1] === "") sanitized.pop();
+
+    let result = "";
+    if (mode === "down") result = sanitized.join("\n");
+    if (mode === "single") result = sanitized.join(", ");
+    if (mode === "row") result = sanitized.join("\t");
+
+    navigator.clipboard.writeText(result)
+      .then(() => alert("Copied (" + mode + ")!"))
+      .catch(err => alert("Failed to copy: " + err));
+
+    closeCopyMenu();
+  }
+
+  function downloadCSV() {
+    const ws = XLSX.utils.aoa_to_sheet(currentData);
+    const csv = XLSX.utils.sheet_to_csv(ws);
+    downloadFile(csv, "data.csv", "text/csv;charset=utf-8;");
+  }
+
+  function downloadXLSX() {
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.aoa_to_sheet(currentData);
+    XLSX.utils.book_append_sheet(wb, ws, "Sheet1");
+    const wbout = XLSX.write(wb, { bookType: "xlsx", type: "array" });
+    downloadFile(new Blob([wbout], { type: "application/octet-stream" }), "data.xlsx");
+  }
+
+  function downloadFile(content, fileName, type = null) {
+    const a = document.createElement("a");
+    const file = type ? new Blob([content], { type }) : content;
+    a.href = URL.createObjectURL(file);
+    a.download = fileName;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
+</script>
+
+</body>
+</html>

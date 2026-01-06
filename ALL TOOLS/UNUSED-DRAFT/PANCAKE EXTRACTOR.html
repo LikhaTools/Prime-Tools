@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pancake Extractor</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.16.9/xlsx.full.min.js"></script>
+    <style>
+        table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+        th, td {
+            border: 1px solid black;
+            padding: 8px;
+            text-align: left;
+        }
+        th {
+            background-color: #f2f2f2;
+        }
+        input, button, select {
+            margin: 10px 0;
+        }
+    </style>
+</head>
+<body>
+
+    <h2>Incepxion Data Extractor</h2>
+
+    <!-- Upload File Button -->
+    <input type="file" id="fileInput" accept=".xlsx, .xls" />
+
+    <!-- Action Buttons -->
+    <button onclick="extractData()">Extract Data</button>
+    <button onclick="copyTableToClipboard()">Copy Table</button>
+    <button onclick="downloadExcel()">Download Excel</button>
+
+    <!-- Filter -->
+    <label for="filter">Filter:</label>
+    <select id="filter" onchange="applyFilter()">
+        <option value="all">Show All</option>
+        <option value="hasPhone">Show Only with Phone Number</option>
+        <option value="noPhone">Show Only N/A</option>
+    </select>
+
+    <!-- Display Row Count -->
+    <div>
+        <strong>Total Rows:</strong> <span id="rowCount">0</span>
+    </div>
+
+    <!-- Table to display extracted data -->
+    <table>
+        <thead>
+            <tr>
+                <th>Sender Name (customer_name)</th>
+                <th>Message Content</th>
+                <th>Phone Number</th>
+            </tr>
+        </thead>
+        <tbody id="data-body">
+            <!-- Extracted data will be inserted here -->
+        </tbody>
+    </table>
+
+    <script>
+        let extractedData = [];
+        let currentFilteredData = [];
+
+        function extractData() {
+            const fileInput = document.getElementById('fileInput');
+            const file = fileInput.files[0];
+            if (!file) {
+                alert('Please upload an Excel file.');
+                return;
+            }
+
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                const data = new Uint8Array(e.target.result);
+                const workbook = XLSX.read(data, { type: 'array' });
+                const firstSheetName = workbook.SheetNames[0];
+                const worksheet = workbook.Sheets[firstSheetName];
+                const jsonData = XLSX.utils.sheet_to_json(worksheet, { header: 1 });
+
+                const tableBody = document.getElementById('data-body');
+                tableBody.innerHTML = '';
+                extractedData = [];
+
+                const phoneRegex = /(?:#?[O0o]9[0-9]{2})\d{7}/g;
+                const groupedData = {};
+
+                jsonData.forEach((row, index) => {
+                    if (index === 0) return;
+                    const senderName = row[1];
+                    const messageContent = row[0];
+
+                    if (senderName && messageContent) {
+                        if (!groupedData[senderName]) {
+                            groupedData[senderName] = { messages: [], phoneNumber: [] };
+                        }
+
+                        groupedData[senderName].messages.push(messageContent);
+                        const cleanedContent = messageContent.replace(/[.,\s-]+/g, '');
+                        const phoneMatches = cleanedContent.match(phoneRegex);
+                        if (phoneMatches) {
+                            const purePhones = phoneMatches.map(phone => phone.replace(/\D+/g, ''));
+                            groupedData[senderName].phoneNumber.push(...purePhones);
+                        }
+                    }
+                });
+
+                for (const sender in groupedData) {
+                    const mergedMessages = groupedData[sender].messages.join(', ');
+                    const uniquePhones = [...new Set(groupedData[sender].phoneNumber)];
+                    const phoneNumber = uniquePhones.length > 0 ? uniquePhones.join(', ') : 'N/A';
+                    extractedData.push({
+                        senderName: sender,
+                        messageContent: mergedMessages,
+                        phoneNumber: phoneNumber
+                    });
+                }
+
+                applyFilter();
+            };
+            reader.readAsArrayBuffer(file);
+        }
+
+        function applyFilter() {
+            const filterValue = document.getElementById('filter').value;
+            let filteredData = extractedData;
+
+            if (filterValue === 'hasPhone') {
+                filteredData = extractedData.filter(item => item.phoneNumber !== 'N/A');
+            } else if (filterValue === 'noPhone') {
+                filteredData = extractedData.filter(item => item.phoneNumber === 'N/A');
+            }
+
+            displayData(filteredData);
+        }
+
+        function displayData(data) {
+            const tableBody = document.getElementById('data-body');
+            tableBody.innerHTML = '';
+
+            data.forEach(item => {
+                const tr = document.createElement('tr');
+                tr.innerHTML = `<td>${item.senderName}</td><td>${item.messageContent}</td><td>${item.phoneNumber}</td>`;
+                tableBody.appendChild(tr);
+            });
+
+            document.getElementById('rowCount').textContent = data.length;
+            currentFilteredData = data;
+        }
+
+        // ✅ Smart Copy to Clipboard — copies exactly the visible HTML table (with headers)
+        function copyTableToClipboard() {
+            const table = document.querySelector("table");
+            if (!table) {
+                alert("⚠️ No table found to copy.");
+                return;
+            }
+
+            const rows = Array.from(table.querySelectorAll("tr"));
+            if (rows.length === 0) {
+                alert("⚠️ Table is empty.");
+                return;
+            }
+
+            // Convert HTML table to tab-separated text
+            let tsv = rows.map(row =>
+                Array.from(row.querySelectorAll("th, td"))
+                    .map(cell => cell.innerText.trim())
+                    .join("\t")
+            ).join("\n");
+
+            navigator.clipboard.writeText(tsv).then(() => {
+                alert("✅ Visible table copied! Paste it directly into Google Sheets or Excel.");
+            }).catch(err => {
+                console.error(err);
+                alert("⚠️ Failed to copy table. Try again or use Chrome browser.");
+            });
+        }
+
+        // ✅ Download Excel (filtered data)
+        function downloadExcel() {
+            const fileName = prompt("Enter a name for the file:", "filtered_data.xlsx");
+            if (fileName === null) return;
+
+            const wb = XLSX.utils.book_new();
+            const wsData = currentFilteredData.map(item => [item.senderName, item.messageContent, item.phoneNumber]);
+            wsData.unshift(["Sender Name (customer_name)", "Message Content", "Phone Number"]);
+            const ws = XLSX.utils.aoa_to_sheet(wsData);
+
+            XLSX.utils.book_append_sheet(wb, ws, "Filtered Data");
+            XLSX.writeFile(wb, fileName.endsWith('.xlsx') ? fileName : `${fileName}.xlsx`);
+        }
+    </script>
+</body>
+</html>
